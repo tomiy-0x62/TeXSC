@@ -552,8 +552,7 @@ impl Parser {
     expr_vec  = ","? (expr | tsc_cmd) (","? expr | ","? tsc_cmd)*
     tsc_cmd   = ":hex" | ":dec" | ":bin"
     expr      = mul ("+" mul | "-" mul)*
-    mul       = noobmul  ("*" noobmul | "/" noobmul | "\cdto" noobmul | "\times" noobmul | "\div" noobmul)*
-    noobmul   = sigend (expo)*
+    mul       = signed (("*" | "/" | "\cdot" | "\times" | "\div") signed | expo)*
     signed    = "-"? expo
     expo      = primary ("^" "{" expr "}")*
     primary   = num | "(" expr ")" | "\frac" "{" expr "}" "{" expr "}" | "\sqrt" "{" expr "} | "\exp" "(" expr ")" | "\abs" "(" expr ")"
@@ -616,16 +615,18 @@ impl Parser {
     }
 
     fn mul(&mut self) -> Result<Box<Node>, MyError> {
-        let mut node: Box<Node> = self.noobmul()?;
-        Parser::show_node("noobmul".to_string(), &node);
+        let mut node: Box<Node> = self.signed()?;
+        Parser::show_node("signed".to_string(), &node);
         loop {
             if self.consume("*".to_string())
                 || self.consume("\\times".to_string())
                 || self.consume("\\cdot".to_string())
             {
-                node = Parser::new_node(NodeKind::Mul, node, self.noobmul()?);
+                node = Parser::new_node(NodeKind::Mul, node, self.signed()?);
             } else if self.consume("\\div".to_string()) || self.consume("/".to_string()) {
-                node = Parser::new_node(NodeKind::Div, node, self.noobmul()?);
+                node = Parser::new_node(NodeKind::Div, node, self.signed()?);
+            } else if let Some(rhs) = self.implicit_factor()? {
+                node = Parser::new_node(NodeKind::Mul, node, rhs);
             } else {
                 Parser::show_node("mul".to_string(), &node);
                 return Ok(node);
@@ -633,40 +634,22 @@ impl Parser {
         }
     }
 
-    fn noobmul(&mut self) -> Result<Box<Node>, MyError> {
-        let mut node: Box<Node> = self.signed()?;
-        Parser::show_node("signed".to_string(), &node);
-        loop {
-            self.save_ctx();
-            match self.expo() {
-                Ok(n) => {
-                    match n.node_kind {
-                        NodeKind::Num => {
-                            /*
-                            return Err(MyError::InvalidInput(
-                                "don't allowed nulmber literal on right operand of noobvious mul"
-                                    .to_string(),
-                            ));
-                            */
-                            self.revert_ctx()?;
-                            return Ok(node);
-                        }
-                        _ => {
-                            self.discard_ctx()?;
-                            node = Parser::new_node(NodeKind::Mul, node, n);
-                        }
-                    }
-                }
-                Err(e) => {
-                    self.revert_ctx()?;
-                    match e {
-                        MyError::NotTkNumber(_, _) => {
-                            Parser::show_node("noobmul".to_string(), &node);
-                            return Ok(node);
-                        }
-                        _ => return Err(e),
-                    }
-                }
+    fn implicit_factor(&mut self) -> Result<Option<Box<Node>>, MyError> {
+        // 2 3 は別々の式だが、2(3) は乗算として扱う。
+        let parenthesized = self.now_token() == "(";
+        self.save_ctx();
+        match self.expo() {
+            Ok(rhs) if parenthesized || !matches!(rhs.node_kind, NodeKind::Num) => {
+                self.discard_ctx()?;
+                Ok(Some(rhs))
+            }
+            Ok(_) | Err(MyError::NotTkNumber(..)) => {
+                self.revert_ctx()?;
+                Ok(None)
+            }
+            Err(e) => {
+                self.revert_ctx()?;
+                Err(e)
             }
         }
     }
