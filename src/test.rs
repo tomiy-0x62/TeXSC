@@ -66,6 +66,20 @@ fn test_calc() {
     assert_eq!(test_success, test_cases.len());
 }
 
+#[test]
+fn test_implicit_multiplication_precedence() {
+    for (formula, expected) in [
+        ("6/2(1+2)", 9),
+        ("6/2*(1+2)", 9),
+        ("6/(2(1+2))", 1),
+        ("6/2(3)", 9),
+        (r"12\div 3x^{2} ;x=2", 16),
+    ] {
+        let result = crate::process_form(formula.to_string(), &mut HashMap::new()).unwrap();
+        assert_eq!(result, [BigDecimal::from(expected)], "{formula}");
+    }
+}
+
 fn get_testcases() -> Vec<TestCase> {
     let mut test_cases: Vec<TestCase> = Vec::new();
     test_cases.push(TestCase {
